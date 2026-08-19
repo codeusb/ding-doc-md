@@ -23,6 +23,10 @@ function escapeHtml(value: string) {
 
 function inlineMarkdown(value: string) {
   return escapeHtml(value)
+    .replace(
+      /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[^;\s]+;base64,[^\s)]+)\)/g,
+      '<img src="$2" alt="$1" loading="lazy" />',
+    )
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_]+)__/g, "<strong>$1</strong>")
@@ -83,6 +87,12 @@ function markdownToHtml(markdown: string) {
 function nodeToMarkdown(node: Node, depth = 0): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
   if (!(node instanceof HTMLElement)) return "";
+  if (node.tagName.toLowerCase() === "img") {
+    const source = node.getAttribute("src");
+    if (!source || !/^(https?:\/\/|data:image\/)/i.test(source)) return "";
+    const alt = node.getAttribute("alt") ?? "图片";
+    return `![${alt}](${source})\n\n`;
+  }
   const content = Array.from(node.childNodes)
     .map((child) => nodeToMarkdown(child, depth))
     .join("");

@@ -179,6 +179,14 @@ textarea::selection {
 .markdown-preview a {
   color: var(--orange);
 }
+.markdown-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
 .markdown-preview code {
   color: var(--orange);
   background: var(--code);
