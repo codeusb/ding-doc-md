@@ -193,6 +193,39 @@ textarea::selection {
   padding: 2px 5px;
   font-size: 12px;
 }
+.markdown-preview pre {
+  overflow-x: auto;
+  margin: 0 0 18px;
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--code);
+  color: var(--ink);
+}
+.markdown-preview pre code {
+  padding: 0;
+  color: inherit;
+  white-space: pre;
+  background: transparent;
+}
+.markdown-preview table {
+  width: 100%;
+  margin: 0 0 20px;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.markdown-preview th,
+.markdown-preview td {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.markdown-preview th {
+  background: var(--code);
+  font-weight: 700;
+}
 .markdown-preview blockquote {
   margin: 0 0 18px;
   padding: 4px 16px;

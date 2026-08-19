@@ -28,6 +28,7 @@ function inlineMarkdown(value: string) {
       '<img src="$2" alt="$1" loading="lazy" />',
     )
     .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_]+)__/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
@@ -42,18 +43,53 @@ function markdownToHtml(markdown: string) {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const output: string[] = [];
   let listType: "ul" | "ol" | null = null;
+  let inCodeBlock = false;
+  let codeLanguage = "";
+  let codeLines: string[] = [];
   const closeList = () => {
     if (listType) output.push(`</${listType}>`);
     listType = null;
   };
 
-  lines.forEach((line) => {
+  const isTableRow = (line: string) => /^\|.*\|$/.test(line.trim());
+  const isTableSeparator = (line: string) =>
+    /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?$/.test(line.trim());
+  const tableCells = (line: string) =>
+    line
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split(/(?<!\\)\|/)
+      .map((cell) => cell.replace(/\\\|/g, "|").trim());
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     const trimmed = line.trim();
+    const fence = /^\s*(`{3,}|~{3,})\s*([^ ]*)\s*$/.exec(line);
+    if (fence) {
+      closeList();
+      if (inCodeBlock) {
+        output.push(
+          `<pre><code${codeLanguage ? ` class="language-${escapeHtml(codeLanguage)}"` : ""}>${escapeHtml(codeLines.join("\n"))}</code></pre>`,
+        );
+        codeLines = [];
+        codeLanguage = "";
+        inCodeBlock = false;
+      } else {
+        inCodeBlock = true;
+        codeLanguage = fence[2];
+      }
+      continue;
+    }
+    if (inCodeBlock) {
+      codeLines.push(line);
+      continue;
+    }
     const unordered = /^[-*+]\s+(.+)$/.exec(trimmed);
     const ordered = /^\d+[.)]\s+(.+)$/.exec(trimmed);
     if (!trimmed) {
       closeList();
-      return;
+      continue;
     }
     if (unordered || ordered) {
       const nextType = unordered ? "ul" : "ol";
@@ -65,7 +101,30 @@ function markdownToHtml(markdown: string) {
       output.push(
         `<li>${inlineMarkdown((unordered ?? ordered)?.[1] ?? "")}</li>`,
       );
-      return;
+      continue;
+    }
+    if (isTableRow(line) && isTableSeparator(lines[index + 1] ?? "")) {
+      closeList();
+      const header = tableCells(line);
+      const rows: string[][] = [];
+      index += 2;
+      while (index < lines.length && isTableRow(lines[index])) {
+        rows.push(tableCells(lines[index]));
+        index += 1;
+      }
+      const columnCount = Math.max(
+        header.length,
+        ...rows.map((row) => row.length),
+      );
+      const renderCells = (row: string[]) =>
+        Array.from({ length: columnCount }, (_, cellIndex) =>
+          inlineMarkdown(row[cellIndex] ?? ""),
+        ).join("</td><td>");
+      output.push(
+        `<table><thead><tr><th>${renderCells(header).replaceAll("</td><td>", "</th><th>")}</th></tr></thead>${rows.length ? `<tbody>${rows.map((row) => `<tr><td>${renderCells(row)}</td></tr>`).join("")}</tbody>` : ""}</table>`,
+      );
+      index -= 1;
+      continue;
     }
     closeList();
     const heading = /^(#{1,3})\s+(.+)$/.exec(trimmed);
@@ -77,9 +136,17 @@ function markdownToHtml(markdown: string) {
       output.push(
         `<blockquote>${inlineMarkdown(trimmed.replace(/^>\s?/, ""))}</blockquote>`,
       );
-    else if (/^---+$/.test(trimmed)) output.push("<hr />");
+    else if (/^#{1,6}\s+/.test(trimmed)) {
+      const level = trimmed.match(/^#+/)?.[0].length ?? 1;
+      output.push(
+        `<h${level}>${inlineMarkdown(trimmed.replace(/^#+\s+/, ""))}</h${level}>`,
+      );
+    } else if (/^---+$/.test(trimmed)) output.push("<hr />");
     else output.push(`<p>${inlineMarkdown(trimmed)}</p>`);
-  });
+  }
+  if (inCodeBlock) {
+    output.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+  }
   closeList();
   return output.join("") || '<p class="empty-preview">预览会显示在这里</p>';
 }
@@ -87,16 +154,33 @@ function markdownToHtml(markdown: string) {
 function nodeToMarkdown(node: Node, depth = 0): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
   if (!(node instanceof HTMLElement)) return "";
+  const tag = node.tagName.toLowerCase();
+  if (["script", "style", "meta", "link", "svg"].includes(tag)) return "";
+  const className = node.className.toString().toLowerCase();
+  const isCodeBlock =
+    tag === "pre" ||
+    node.dataset.type === "code" ||
+    /(?:code-block|codeblock|code-container)/.test(className);
+  if (isCodeBlock) {
+    const language =
+      node.dataset.language ?? node.getAttribute("data-lang") ?? "";
+    const code =
+      node.textContent?.replace(/\r\n?/g, "\n").replace(/^\n|\n$/g, "") ?? "";
+    const fence = "```";
+    return `\n\n${fence}${language}\n${code}\n${fence}\n\n`;
+  }
   if (node.tagName.toLowerCase() === "img") {
     const source = node.getAttribute("src");
     if (!source || !/^(https?:\/\/|data:image\/)/i.test(source)) return "";
     const alt = node.getAttribute("alt") ?? "图片";
     return `![${alt}](${source})\n\n`;
   }
+  if (tag === "table") return tableToMarkdown(node, depth);
+  if (tag === "input" && node.getAttribute("type") === "checkbox")
+    return node.hasAttribute("checked") ? "[x] " : "[ ] ";
   const content = Array.from(node.childNodes)
     .map((child) => nodeToMarkdown(child, depth))
     .join("");
-  const tag = node.tagName.toLowerCase();
   if (/^h[1-6]$/.test(tag))
     return `${"#".repeat(Number(tag[1]))} ${content.trim()}\n\n`;
   if (tag === "strong" || tag === "b") return `**${content.trim()}**`;
@@ -105,12 +189,24 @@ function nodeToMarkdown(node: Node, depth = 0): string {
   if (tag === "a")
     return `[${content.trim()}](${node.getAttribute("href") ?? ""})`;
   if (tag === "br") return "\n";
-  if (tag === "li") return `${"  ".repeat(depth)}- ${content.trim()}\n`;
+  if (tag === "del" || tag === "s" || tag === "strike")
+    return `~~${content.trim()}~~`;
+  if (tag === "li") {
+    const checkbox = node.querySelector('input[type="checkbox"]');
+    const marker = checkbox
+      ? checkbox.hasAttribute("checked")
+        ? "- [x] "
+        : "- [ ] "
+      : "- ";
+    return `${"  ".repeat(depth)}${marker}${content.replace(/\[x\]|\[ \]/, "").trim()}\n`;
+  }
   if (tag === "ul" || tag === "ol") {
     const items = Array.from(node.children)
       .map((child, index) => {
         const item = nodeToMarkdown(child, depth);
-        return tag === "ol" ? item.replace(/^\s*- /, `${index + 1}. `) : item;
+        return tag === "ol"
+          ? item.replace(/^(\s*)- /, `$1${index + 1}. `)
+          : item;
       })
       .join("");
     return `${items}\n`;
@@ -119,6 +215,29 @@ function nodeToMarkdown(node: Node, depth = 0): string {
   if (["p", "div", "section", "article"].includes(tag))
     return `${content.trim()}\n\n`;
   return content;
+}
+
+function tableToMarkdown(table: HTMLElement, depth: number) {
+  const rows = Array.from(table.querySelectorAll("tr"));
+  if (!rows.length) return "";
+  const values = rows.map((row) =>
+    Array.from(row.children)
+      .filter((cell): cell is HTMLElement => /^(TD|TH)$/.test(cell.tagName))
+      .map((cell) =>
+        nodeToMarkdown(cell, depth)
+          .replace(/\n{2,}/g, " ")
+          .replace(/\n/g, " ")
+          .replace(/\|/g, "\\|")
+          .trim(),
+      ),
+  );
+  const columnCount = Math.max(...values.map((row) => row.length));
+  const normalize = (row: string[]) =>
+    `| ${Array.from({ length: columnCount }, (_, index) => row[index] ?? "").join(" | ")} |`;
+  return `\n\n${normalize(values[0])}\n${normalize(Array(columnCount).fill("---"))}\n${values
+    .slice(1)
+    .map(normalize)
+    .join("\n")}\n\n`;
 }
 
 function htmlToMarkdown(html: string) {
